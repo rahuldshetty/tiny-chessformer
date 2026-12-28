@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+datasets/packed/
+checkpoints/
+results/
+*.pt
+*.bin

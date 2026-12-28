@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiny Chessformer — a 9.2M-parameter move predictor</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --fg: #1b1f24;
+    --muted: #56606c;
+    --line: #d8dee4;
+    --panel: #f6f8fa;
+    --accent: #2563eb;
+    --accent-soft: #eaf1ff;
+    --accent-2: #0d9488;
+    --accent-2-soft: #e6f7f4;
+    --amber: #b45309;
+    --amber-soft: #fdf3e3;
+    --purple: #6d28d9;
+    --purple-soft: #f2ecfd;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 0 24px 80px; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+
+  header.hero {
+    padding: 56px 0 26px;
+    border-bottom: 1px solid var(--line);
+    background:
+      radial-gradient(1100px 240px at 12% -20%, #e7f0ff 0%, rgba(231,240,255,0) 70%),
+      radial-gradient(900px 220px at 92% -10%, #e6f7f4 0%, rgba(230,247,244,0) 65%);
+  }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.02em; }
+  .tagline { color: var(--muted); margin: 0 0 22px; max-width: 640px; }
+
+  .links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .links a {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 14px; border: 1px solid var(--line); border-radius: 7px;
+    color: var(--fg); text-decoration: none; font-size: 14px; font-weight: 500;
+    background: var(--panel);
+  }
+  .links a { transition: background .15s, border-color .15s, color .15s; }
+  .links svg { width: 16px; height: 16px; flex: none; }
+  .links .soon { color: inherit; opacity: .65; font-weight: 400; font-size: 12px; }
+  .links a:hover { border-color: var(--accent); color: var(--accent); }
+  .links a.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .links a.primary:hover { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  .links a.demo { background: var(--accent-2-soft); border-color: #b6e3dc; color: #0b6b62; }
+  .links a.demo:hover { border-color: var(--accent-2); color: #0b6b62; }
+
+  nav { position: sticky; top: 0; z-index: 5; background: rgba(255,255,255,0.93); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  nav .inner { max-width: 900px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 18px; flex-wrap: wrap; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13.5px; }
+  nav a:hover { color: var(--accent); }
+
+  section { padding-top: 44px; }
+  h2 {
+    font-size: 20px; margin: 0 0 6px; letter-spacing: -0.01em;
+    display: flex; align-items: center; gap: 9px;
+    padding-left: 11px; border-left: 4px solid var(--accent);
+  }
+  h2 svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+  #training h2 { border-left-color: var(--accent-2); }
+  #training h2 svg { color: var(--accent-2); }
+  #negative h2 { border-left-color: var(--amber); }
+  #negative h2 svg { color: var(--amber); }
+  #references h2 { border-left-color: var(--purple); }
+  #references h2 svg { color: var(--purple); }
+  h3 { font-size: 15.5px; margin: 26px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 14.5px; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 12px; padding-left: 20px; }
+  li { margin-bottom: 5px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 22px 0 0; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 8px; padding: 13px 16px; }
+  .stat:nth-child(2) { border-top-color: var(--accent-2); }
+  .stat:nth-child(3) { border-top-color: var(--purple); }
+  .stat:nth-child(4) { border-top-color: var(--amber); }
+  .stat b { display: block; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+  .stat span { color: var(--muted); font-size: 12.5px; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #eef3fb; font-weight: 600; font-size: 13px; color: #3a5375; }
+  tbody tr:hover td { background: #fafbfd; }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .best { font-weight: 650; color: #0f5132; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 8px; }
+
+  .diagram { border: 1px solid var(--line); border-radius: 8px; padding: 16px; background: #f8fafd; }
+  .diagram svg { width: 100%; height: auto; display: block; }
+
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-top: 14px; }
+  #architecture .card { border-left: 3px solid var(--accent); background: #fbfdff; }
+  #negative .card { border-left: 3px solid var(--amber); background: #fffcf6; }
+  .card h3 { margin-top: 0; }
+  .tag { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 20px; background: var(--accent-soft); color: var(--accent); font-weight: 550; margin-left: 6px; vertical-align: 1px; }
+  .tag.neutral { background: var(--panel); color: var(--muted); }
+
+  ol.refs { padding-left: 22px; font-size: 14px; }
+  ol.refs li { margin-bottom: 10px; }
+  ol.refs a { color: var(--accent); text-decoration: none; }
+  ol.refs a:hover { text-decoration: underline; }
+  ol.refs span { color: var(--muted); }
+
+  footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+
+  @media (max-width: 680px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    h1 { font-size: 25px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div style="max-width:900px;margin:0 auto;padding:0 24px;">
+    <h1>Tiny Chessformer</h1>
+    <p class="tagline">A 9.2M-parameter transformer that predicts chess moves and position values directly from the board — no handcrafted evaluation, no engine inside the network. Built and evaluated on a single RTX 3080 Ti Laptop GPU.</p>
+    <div class="links">
+      <a class="primary" href="https://huggingface.co/rahuldshetty/tiny-chessformer" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14.5s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5"/><line x1="15" y1="9.5" x2="15.01" y2="9.5"/></svg>
+        Hugging Face
+      </a>
+      <a href="https://github.com/rahuldshetty/tiny-chessformer" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-1.93c-3.2.7-3.88-1.54-3.88-1.54-.52-1.34-1.28-1.7-1.28-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.7 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.18-1.49 3.14-1.18 3.14-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .3.21.67.8.55A10.52 10.52 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+        GitHub
+      </a>
+      <!-- TODO: swap in the hosted demo URL when it is live -->
+      <a class="demo" href="demo/">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3.5 20 12 6 20.5V3.5z"/></svg>
+        Play the demo
+      </a>
+    </div>
+  </div>
+</header>
+
+<nav>
+  <div class="inner">
+    <a href="#architecture">Architecture</a>
+    <a href="#training">Training stages</a>
+    <a href="#evals">Evaluations</a>
+    <a href="#negative">What didn't work</a>
+    <a href="#references">References</a>
+  </div>
+</nav>
+
+<main>
+
+  <div class="stats">
+    <div class="stat"><b>9.17M</b><span>parameters</span></div>
+    <div class="stat"><b>52.4%</b><span>top-1 move match vs Stockfish (held-out)</span></div>
+    <div class="stat"><b>+154 Elo</b><span>policy + MCTS(32) vs Stockfish 100 nodes</span></div>
+    <div class="stat"><b>4,273</b><span>positions/s train throughput (bf16 + compile)</span></div>
+  </div>
+
+  <!-- ================= ARCHITECTURE ================= -->
+  <section id="architecture">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>Architecture</h2>
+    <p class="sub">MiniChessformer-GAB — 68 tokens in, move policy + distributional value out.</p>
+
+    <p>Each position is encoded as a short sequence: <b>64 square tokens</b> (13 piece codes + learned square embedding + en-passant flag) and <b>4 conditioning tokens</b> (side to move, castling rights, halfmove-clock bucket, repetition bucket). Castling, side to move and clocks are first-class tokens rather than folded into the board.</p>
+
+    <div class="diagram">
+      <svg viewBox="0 0 920 380" role="img" aria-label="Architecture diagram: 68 input tokens feed 8 transformer blocks with a GAB attention-bias generator and Engram hash memory, then a policy head and a value head.">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+          </marker>
+          <style>
+            .box{fill:var(--bg);stroke:var(--line);stroke-width:1.3;rx:6}
+            .box2{fill:var(--panel);stroke:var(--line);stroke-width:1.2;rx:5}
+            .acc{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.3;rx:6}
+            .t{fill:var(--fg);font:600 12.5px -apple-system,Segoe UI,Roboto,sans-serif}
+            .s{fill:var(--muted);font:11px -apple-system,Segoe UI,Roboto,sans-serif}
+            .m{fill:var(--muted);font:11px ui-monospace,Menlo,Consolas,monospace}
+            .ln{stroke:var(--muted);stroke-width:1.2;fill:none;marker-end:url(#arr)}
+          </style>
+        </defs>
+
+        <!-- input -->
+        <rect class="box" x="8" y="52" width="146" height="132"/>
+        <text class="t" x="20" y="74">Input · 68 tokens</text>
+        <text class="s" x="20" y="96">64 square tokens</text>
+        <text class="m" x="20" y="112">piece · square · ep</text>
+        <text class="s" x="20" y="134">4 conditioning tokens</text>
+        <text class="m" x="20" y="150">stm · castle · hm · rep</text>
+        <text class="s" x="20" y="172">d = 256</text>
+
+        <line class="ln" x1="156" y1="118" x2="184" y2="118"/>
+
+        <!-- embedding -->
+        <rect class="box" x="188" y="52" width="112" height="132"/>
+        <text class="t" x="200" y="74">Embeddings</text>
+        <text class="s" x="200" y="98">piece (13)</text>
+        <text class="s" x="200" y="114">square (64)</text>
+        <text class="s" x="200" y="130">ep, stm, castle,</text>
+        <text class="s" x="200" y="146">halfmove, rep</text>
+
+        <line class="ln" x1="302" y1="118" x2="330" y2="118"/>
+
+        <!-- transformer stack -->
+        <rect class="box" x="334" y="20" width="330" height="236"/>
+        <text class="t" x="350" y="42">8 × Transformer block</text>
+        <text class="s" x="350" y="58">pre-RMSNorm · 8 heads · SwiGLU d_ff 768</text>
+
+        <rect class="box2" x="350" y="72" width="298" height="46"/>
+        <text class="t" x="364" y="91" style="font-size:11.5px">Multi-head attention over 68 tokens</text>
+        <text class="m" x="364" y="107">+ 64×64 geometric attention bias (GAB)</text>
+
+        <rect class="box2" x="350" y="128" width="298" height="40"/>
+        <text class="t" x="364" y="146" style="font-size:11.5px">SwiGLU MLP</text>
+        <text class="m" x="364" y="161">256 → 768 → 256</text>
+
+        <rect class="acc" x="350" y="178" width="298" height="62"/>
+        <text class="t" x="364" y="198" style="font-size:11.5px">GAB generator → per-position low-rank bias</text>
+        <text class="s" x="364" y="214">token mix → 128-d code → per-layer head×rank coeffs</text>
+        <text class="s" x="364" y="230">shared template bank (rank 16, 64×64) · ~0.48M params</text>
+
+        <!-- memory -->
+        <rect class="box" x="334" y="286" width="330" height="80"/>
+        <text class="t" x="350" y="308">Engram hash memory</text>
+        <text class="s" x="350" y="326">Zobrist key → 2 × 8192 slots × 96 dims, cosine lookup</text>
+        <text class="s" x="350" y="342">gated add before attention in blocks 3 and 6 · ≤1.6M params</text>
+        <line class="ln" x1="452" y1="286" x2="452" y2="258"/>
+        <line class="ln" x1="548" y1="286" x2="548" y2="258"/>
+
+        <!-- heads -->
+        <line class="ln" x1="666" y1="104" x2="700" y2="80"/>
+        <line class="ln" x1="666" y1="176" x2="700" y2="204"/>
+
+        <rect class="box" x="704" y="18" width="208" height="126"/>
+        <text class="t" x="718" y="40">Policy head</text>
+        <text class="s" x="718" y="58">source → destination attention</text>
+        <text class="m" x="718" y="74">q, k ∈ d=128, logits 64×64</text>
+        <text class="s" x="718" y="94">+ per-source promotion logits (4)</text>
+        <text class="s" x="718" y="112">flat 1858 move vocabulary</text>
+        <text class="s" x="718" y="130">softmax over legal moves only</text>
+
+        <rect class="box" x="704" y="156" width="208" height="126"/>
+        <text class="t" x="718" y="178">Value head</text>
+        <text class="s" x="718" y="196">mean-pool 68 tokens → RMSNorm</text>
+        <text class="m" x="718" y="212">256 → 256 → 128 bins</text>
+        <text class="s" x="718" y="232">HL-Gauss distributional value</text>
+        <text class="s" x="718" y="250">expectation at eval, MSE 0.0435</text>
+        <text class="s" x="718" y="268">vs tanh(cp/350) target</text>
+      </svg>
+    </div>
+
+    <div class="card">
+      <h3>Design choices worth calling out</h3>
+      <ul>
+        <li><b>Geometric Attention Bias (GAB)</b> — instead of a static learned 64×64 bias (Chessformer-style), a small network reads the whole position and generates a <i>per-position</i>, per-head, rank-16 bias matrix from a shared template bank. Same parameter budget, position-dependent attention geometry. In our Stage 1 A/B it beat the static-bias control on all four metrics at equal wall-clock (policy CE −0.160, value MSE −0.044, top-1 +5.6 pts).</li>
+        <li><b>Engram-style hash memory</b> — a Zobrist-keyed lookup table (2 × 8192 × 96) added through a gate before attention in blocks 3 and 6, acting as a learned opening/pattern book. Slot uniformity is regularised (S2) to prevent dead slots.</li>
+        <li><b>Sphere-encoder ingredients</b> — S1 jitter-consistency (clean vs Gaussian-perturbed sphere-normalised latents must agree) and S2 slot uniformity are cheap auxiliary losses switched on during training.</li>
+        <li><b>Explicit conditioning tokens</b> — side to move, castling rights, halfmove clock, repetition bucket are tokens, not board bits.</li>
+        <li><b>Compact training budget</b> — AdamW, cosine schedule, bf16 autocast, <code>torch.compile</code>, EMA. bf16 + compile runs <b>4,273 pos/s</b> vs 1,378 fp32/eager (≈3.1×) on a 3080 Ti Laptop; a full 2-hour run covers 27.6M positions.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ================= TRAINING ================= -->
+  <section id="training">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/></svg>Training stages</h2>
+    <p class="sub">One model, one frozen held-out validation split (4,096 rows) used for every comparison.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Stage</th><th>What was done</th><th>Data</th><th>Outcome</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>0 · Setup</b></td>
+            <td>Packed memmap format (~316 B/position), frozen train/validation split, arena harness, Stockfish baselines, throughput benchmark.</td>
+            <td>proto_v1: 2.6M positions, Stockfish MultiPV soft targets</td>
+            <td>Pipeline validated; 9.17M-param model confirmed under the 10M cap.</td>
+          </tr>
+          <tr>
+            <td><b>1 · Smoke test</b><br><span class="note">~56 min</span></td>
+            <td>Candidate model (all components on) vs an equal-budget static-bias control.</td>
+            <td>proto_v1 train, 2.57M rows</td>
+            <td>GAB variant wins on all metrics: policy CE 1.878 vs 2.038, value MSE 0.0476 vs 0.0852.</td>
+          </tr>
+          <tr>
+            <td><b>2 · Evaluation suite</b></td>
+            <td>Held-out move agreement, value calibration, arena vs Random and vs Stockfish 100 nodes.</td>
+            <td>proto_v1 validation (4,096 rows)</td>
+            <td>Top-1 47.2%; +511.5 Elo vs random; −104.4 Elo policy-only vs SF 100 nodes, +58.5 with MCTS(32).</td>
+          </tr>
+          <tr>
+            <td><b>3 · Scale up</b><br><span class="note">2 h, 108k steps</span></td>
+            <td>Warm-start from the smoke checkpoint, 27.6M positions seen (2.6 epochs), batch 256, lr 3e-4 cosine.</td>
+            <td>proto_v2: 10.77M train rows (disjoint from val)</td>
+            <td class="best">Top-1 52.4%, top-3 81.7%, value MSE 0.0435; +154.1 Elo with MCTS(32) vs SF 100 nodes.</td>
+          </tr>
+          <tr>
+            <td><b>4 · DAgger iter 1</b><br><span class="note">stopped after 1 iter</span></td>
+            <td>Mine 3,000 hard positions from 120 self-play/sparring games, relabel with Stockfish depth 14 MultiPV 6, mix 1% mined + 99% replay, fine-tune at lr 1e-4.</td>
+            <td>300k-row replay mix</td>
+            <td>Flat vs Stage 3 (top-1 52.3%, CE 1.907): a 1% mined share is too little signal.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="note">Losses: legal-masked cross-entropy on the soft MultiPV policy target + λ<sub>v</sub> · 128-bin HL-Gauss value cross-entropy + S1 jitter-consistency + S2 slot uniformity. Value target is tanh(centipawns / 350), mates at ±1.</p>
+  </section>
+
+  <!-- ================= EVALS ================= -->
+  <section id="evals">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="10"/></svg>Evaluations</h2>
+    <p class="sub">All offline numbers on the held-out proto_v1 validation split (4,096 rows, never trained on). Arena games use paired colour-swapped openings, seed 1234.</p>
+
+    <h3>Held-out move prediction and value</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Checkpoint</th><th class="num">Top-1 vs SF</th><th class="num">Top-3 vs SF</th><th class="num">Policy CE</th><th class="num">Value MSE</th><th class="num">Value r</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Stage 1 smoke (GAB)</td><td class="num">47.2%</td><td class="num">77.4%</td><td class="num">2.024</td><td class="num">0.0583</td><td class="num">0.911</td></tr>
+          <tr><td>Stage 1 smoke (static-bias control)</td><td class="num">41.7%</td><td class="num">72.2%</td><td class="num">2.159</td><td class="num">0.0772</td><td class="num">0.880</td></tr>
+          <tr><td>Stage 3 (proto_v2, 2 h)</td><td class="num best">52.4%</td><td class="num best">81.7%</td><td class="num best">1.906</td><td class="num best">0.0435</td><td class="num best">0.934</td></tr>
+          <tr><td>Stage 4 DAgger iter 1</td><td class="num">52.3%</td><td class="num">81.3%</td><td class="num">1.907</td><td class="num">0.0448</td><td class="num">0.932</td></tr>
+          <tr><td>Reference: searchless_chess 9M <span class="tag neutral">512 rows</span></td><td class="num">55.1%</td><td class="num">—</td><td class="num">—</td><td class="num">MAE 0.072</td><td class="num">0.932</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">The 9M reference is the published DeepMind searchless_chess model, re-scored on the same 512 validation rows (student: 55.5% top-1 on that subset), so the comparison is apples-to-apples.</p>
+
+    <h3>Arena vs fixed-node Stockfish</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Matchup</th><th class="num">Games</th><th class="num">W–D–L</th><th class="num">Score</th><th class="num">Elo</th><th class="num">95% CI</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Policy-only vs Random</td><td class="num">40</td><td class="num">36–4–0</td><td class="num">95.0%</td><td class="num">+511.5</td><td class="num">+381.7 … +759.1</td></tr>
+          <tr><td>Policy-only vs SF 100 nodes <span class="tag neutral">Stage 1</span></td><td class="num">24</td><td class="num">0–17–7</td><td class="num">35.4%</td><td class="num">−104.4</td><td class="num">−154.1 … −58.5</td></tr>
+          <tr><td>Policy + MCTS(32) vs SF 100 nodes <span class="tag neutral">Stage 1</span></td><td class="num">12</td><td class="num">4–6–2</td><td class="num">58.3%</td><td class="num">+58.5</td><td class="num">0.0 … +120.4</td></tr>
+          <tr><td>Policy-only vs SF 100 nodes <span class="tag neutral">Stage 3</span></td><td class="num">24</td><td class="num">3–14–7</td><td class="num">41.7%</td><td class="num">−58.5</td><td class="num">−137.0 … +14.5</td></tr>
+          <tr><td>Policy + MCTS(32) vs SF 100 nodes <span class="tag neutral">Stage 3</span></td><td class="num">12</td><td class="num">7–3–2</td><td class="num">70.8%</td><td class="num best">+154.1</td><td class="num">0.0 … +416.6</td></tr>
+          <tr><td>Policy-only vs SF 10,000 nodes</td><td class="num">24</td><td class="num">0–0–24</td><td class="num">0.0%</td><td class="num">−676.1 <span class="tag neutral">clipped</span></td><td class="num">—</td></tr>
+          <tr><td>Policy + MCTS(32) vs SF 10,000 nodes</td><td class="num">12</td><td class="num">0–0–12</td><td class="num">0.0%</td><td class="num">−559.2 <span class="tag neutral">clipped</span></td><td class="num">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">"Clipped" means zero score, so the Elo is a lower bound on the gap. The primary target is still fixed-node Stockfish 10,000: the 9.2M model is far below it.</p>
+
+    <h3>Stockfish node ladder (Stage 3, 24 games per level)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Opponent</th><th class="num">Policy-only score</th><th class="num">Elo</th><th class="num">MCTS(32) score</th><th class="num">Elo</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>SF 1 node</td><td class="num">50.0% (4–16–4)</td><td class="num">0.0</td><td class="num">64.6% (9–13–2)</td><td class="num">+104.4</td></tr>
+          <tr><td>SF 10 nodes</td><td class="num">56.3% (5–17–2)</td><td class="num">+43.7</td><td class="num">62.5% (9–12–3)</td><td class="num">+88.7</td></tr>
+          <tr><td>SF 50 nodes</td><td class="num">66.7% (9–14–1)</td><td class="num">+120.4</td><td class="num">52.1% (4–17–3)</td><td class="num">+14.5</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Non-monotonic with overlapping CIs, and most games are draws — 24-game arenas cannot resolve a water level. The honest summary: the model scores ~50–65% against Stockfish anywhere in 1–100 nodes and loses to 10,000 nodes.</p>
+  </section>
+
+  <!-- ================= NEGATIVE RESULTS ================= -->
+  <section id="negative">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>What didn't work</h2>
+    <p class="sub">Recorded so nobody (including us) repeats them.</p>
+
+    <div class="card">
+      <h3>Three-class WDL value head <span class="tag neutral">flat</span></h3>
+      <p>Replacing the HL-Gauss scalar with a win/draw/loss head (head-only graft and full fine-tune) left policy unchanged and made value slightly worse (MSE 0.0450–0.0461 vs 0.0435). Raising MCTS from 32 to 200 sims with the current value head gave 0 wins in 24 games vs SF 10k — search scaling is value-head-limited, not sim-limited.</p>
+    </div>
+
+    <div class="card">
+      <h3>Weight-space ES fine-tune <span class="tag neutral">calibration only</span></h3>
+      <p>40 generations × 30 antithetic perturbations with fitness on a training slice: policy CE improved 1.9058 → 1.8952, but top-1 dropped 52.25% → 51.86% and value got worse. A 0.01-nat CE move with no top-1 gain is a readout shift, not new skill, and it is below arena resolution.</p>
+    </div>
+
+    <div class="card">
+      <h3>Second-order FOAM step vs Adam <span class="tag neutral">no gain</span></h3>
+      <p>At equal wall-clock on a 16k-row slice, both optimizers memorised within ~30 s and validation CE diverged; FOAM ran 1.4× slower per step and showed no advantage. Equal-wall-clock optimizer comparisons on a small frozen slice are dominated by memorisation.</p>
+    </div>
+
+    <div class="card">
+      <h3>Closed-form value-head refit and 1-scalar model soup <span class="tag neutral">no gain</span></h3>
+      <p>Ridge/LBFGS refits of the value head on 2,048 frozen features never beat the shipped head on holdout (2.76–4.69 vs 2.63 nats). Interpolating Stage 4→Stage 3 weights was monotone with no interior improvement (best 0.9: −0.0003 nats) — both checkpoints are in the same basin.</p>
+    </div>
+  </section>
+
+  <!-- ================= REFERENCES ================= -->
+  <section id="references">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-3h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>References</h2>
+    <p class="sub">Papers that informed the architecture, training recipe, and the follow-up experiments.</p>
+
+    <ol class="refs">
+      <li><a href="https://arxiv.org/abs/2402.04494">Amortized Planning with Large-Scale Transformers: A Case Study on Chess</a> <span>(searchless_chess / ChessBench) — main reference target; 9M model re-scored on our validation rows.</span></li>
+      <li><a href="https://arxiv.org/abs/2605.19091">Chessformer: A Unified Architecture for Chess Modeling</a> <span>— square-token transformer and shared attention-bias parameterisation; directly inspired the GAB generator.</span></li>
+      <li><a href="https://arxiv.org/abs/2609.37447">Engineering Efficient Self-Play Chess: Search, Replay, and Throughput Under Limited Compute</a> <span>— self-play, replay buffers, and throughput under a small GPU budget.</span></li>
+      <li><a href="https://arxiv.org/abs/1902.10565">Accelerating Self-Play Learning in Go (KataGo)</a> <span>— auxiliary training targets and playout-cap design for value/policy learning.</span></li>
+      <li><a href="https://arxiv.org/abs/2509.24372">Evolution Strategies at Scale: LLM Fine-Tuning Beyond Reinforcement Learning</a> <span>— recipe for the weight-space ES experiment.</span></li>
+      <li><a href="https://arxiv.org/abs/2611.16905">FOAM: Factored One-sided Adam-Moment for Practical and Scalable SOAP</a> <span>— second-order optimizer tested against Adam at equal wall-clock.</span></li>
+      <li><a href="https://arxiv.org/abs/2611.39858">Edits Without Abilities: Weight-Space Programming on a Small Vision-Language Model</a> <span>— limits of weight edits: they fix readout/calibration, not missing skill.</span></li>
+      <li><a href="https://arxiv.org/abs/2612.31237">Discovery of Adversarial Endgame Chess Positions (AS-LE)</a> <span>— hard-position discovery for mining.</span></li>
+    </ol>
+  </section>
+
+  <footer>
+    Tiny Chessformer — an internal research project. All numbers are from runs on a single RTX 3080 Ti Laptop GPU (16 GB) with held-out validation splits. Site built as a static GitHub Pages page.
+  </footer>
+
+</main>
+</body>
+</html>
