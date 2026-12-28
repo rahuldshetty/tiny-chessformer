@@ -73,6 +73,8 @@
   h2 svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
   #training h2 { border-left-color: var(--accent-2); }
   #training h2 svg { color: var(--accent-2); }
+  #setup h2 { border-left-color: var(--accent-2); }
+  #setup h2 svg { color: var(--accent-2); }
   #negative h2 { border-left-color: var(--amber); }
   #negative h2 svg { color: var(--amber); }
   #references h2 { border-left-color: var(--purple); }
@@ -130,7 +132,7 @@
 <header class="hero">
   <div style="max-width:900px;margin:0 auto;padding:0 24px;">
     <h1>Tiny Chessformer</h1>
-    <p class="tagline">A 9.2M-parameter transformer that predicts chess moves and position values directly from the board — no handcrafted evaluation, no engine inside the network. Built and evaluated on a single RTX 3080 Ti Laptop GPU.</p>
+    <p class="tagline">A 9.17M-parameter transformer that takes a board position and predicts a move distribution and a value estimate, trained on Stockfish MultiPV targets.</p>
     <div class="links">
       <a class="primary" href="https://huggingface.co/rahuldshetty/tiny-chessformer" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14.5s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5"/><line x1="15" y1="9.5" x2="15.01" y2="9.5"/></svg>
@@ -155,6 +157,7 @@
     <a href="#training">Training stages</a>
     <a href="#evals">Evaluations</a>
     <a href="#negative">What didn't work</a>
+    <a href="#setup">Setup &amp; data</a>
     <a href="#references">References</a>
   </div>
 </nav>
@@ -163,9 +166,9 @@
 
   <div class="stats">
     <div class="stat"><b>9.17M</b><span>parameters</span></div>
-    <div class="stat"><b>52.4%</b><span>top-1 move match vs Stockfish (held-out)</span></div>
-    <div class="stat"><b>+154 Elo</b><span>policy + MCTS(32) vs Stockfish 100 nodes</span></div>
-    <div class="stat"><b>4,273</b><span>positions/s train throughput (bf16 + compile)</span></div>
+    <div class="stat"><b>52.4%</b><span>top-1 move match vs Stockfish (held-out, 4,096 rows)</span></div>
+    <div class="stat"><b>0.0435</b><span>value MSE on the same held-out rows</span></div>
+    <div class="stat"><b>+154 Elo</b><span>policy + MCTS(32) vs Stockfish 100 nodes (12 games)</span></div>
   </div>
 
   <!-- ================= ARCHITECTURE ================= -->
@@ -248,8 +251,8 @@
         <text class="s" x="718" y="58">source → destination attention</text>
         <text class="m" x="718" y="74">q, k ∈ d=128, logits 64×64</text>
         <text class="s" x="718" y="94">+ per-source promotion logits (4)</text>
-        <text class="s" x="718" y="112">flat 1858 move vocabulary</text>
-        <text class="s" x="718" y="130">softmax over legal moves only</text>
+        <text class="s" x="718" y="112">softmax over legal moves only</text>
+        <text class="s" x="718" y="130">move code: promo·4096 + from·64 + to</text>
 
         <rect class="box" x="704" y="156" width="208" height="126"/>
         <text class="t" x="718" y="178">Value head</text>
@@ -264,11 +267,9 @@
     <div class="card">
       <h3>Design choices worth calling out</h3>
       <ul>
-        <li><b>Geometric Attention Bias (GAB)</b> — instead of a static learned 64×64 bias (Chessformer-style), a small network reads the whole position and generates a <i>per-position</i>, per-head, rank-16 bias matrix from a shared template bank. Same parameter budget, position-dependent attention geometry. In our Stage 1 A/B it beat the static-bias control on all four metrics at equal wall-clock (policy CE −0.160, value MSE −0.044, top-1 +5.6 pts).</li>
-        <li><b>Engram-style hash memory</b> — a Zobrist-keyed lookup table (2 × 8192 × 96) added through a gate before attention in blocks 3 and 6, acting as a learned opening/pattern book. Slot uniformity is regularised (S2) to prevent dead slots.</li>
-        <li><b>Sphere-encoder ingredients</b> — S1 jitter-consistency (clean vs Gaussian-perturbed sphere-normalised latents must agree) and S2 slot uniformity are cheap auxiliary losses switched on during training.</li>
-        <li><b>Explicit conditioning tokens</b> — side to move, castling rights, halfmove clock, repetition bucket are tokens, not board bits.</li>
-        <li><b>Compact training budget</b> — AdamW, cosine schedule, bf16 autocast, <code>torch.compile</code>, EMA. bf16 + compile runs <b>4,273 pos/s</b> vs 1,378 fp32/eager (≈3.1×) on a 3080 Ti Laptop; a full 2-hour run covers 27.6M positions.</li>
+        <li><b>Geometric Attention Bias (GAB)</b> — instead of a static learned 64×64 bias (Chessformer-style), a small network reads the whole position and generates a <i>per-position</i>, per-head, rank-16 bias matrix from a shared template bank. In the equal-budget Stage 1 A/B it beat the static-bias control (policy CE −0.135, value MSE −0.019, top-1 +5.5 pts, same 4,096 held-out rows).</li>
+        <li><b>Engram hash memory</b> — the position's Zobrist key selects 2 × 8,192 slots of 96 dims, added through a gate before attention in blocks 3 and 6; slot uniformity is regularised (S2) so slots stay in use.</li>
+        <li><b>Auxiliary losses</b> — S1 jitter consistency (clean and Gaussian-perturbed sphere-normalised latents must agree) and S2 slot uniformity, both active during training.</li>
       </ul>
     </div>
   </section>
@@ -288,19 +289,13 @@
             <td><b>0 · Setup</b></td>
             <td>Packed memmap format (~316 B/position), frozen train/validation split, arena harness, Stockfish baselines, throughput benchmark.</td>
             <td>proto_v1: 2.6M positions, Stockfish MultiPV soft targets</td>
-            <td>Pipeline validated; 9.17M-param model confirmed under the 10M cap.</td>
+            <td>Packed shards, deterministic split and arena harness in place.</td>
           </tr>
           <tr>
             <td><b>1 · Smoke test</b><br><span class="note">~56 min</span></td>
             <td>Candidate model (all components on) vs an equal-budget static-bias control.</td>
             <td>proto_v1 train, 2.57M rows</td>
-            <td>GAB variant wins on all metrics: policy CE 1.878 vs 2.038, value MSE 0.0476 vs 0.0852.</td>
-          </tr>
-          <tr>
-            <td><b>2 · Evaluation suite</b></td>
-            <td>Held-out move agreement, value calibration, arena vs Random and vs Stockfish 100 nodes.</td>
-            <td>proto_v1 validation (4,096 rows)</td>
-            <td>Top-1 47.2%; +511.5 Elo vs random; −104.4 Elo policy-only vs SF 100 nodes, +58.5 with MCTS(32).</td>
+            <td>GAB better on all held-out metrics: top-1 47.2% vs 41.7%, policy CE 2.024 vs 2.159, value MSE 0.0583 vs 0.0772.</td>
           </tr>
           <tr>
             <td><b>3 · Scale up</b><br><span class="note">2 h, 108k steps</span></td>
@@ -318,7 +313,7 @@
       </table>
     </div>
 
-    <p class="note">Losses: legal-masked cross-entropy on the soft MultiPV policy target + λ<sub>v</sub> · 128-bin HL-Gauss value cross-entropy + S1 jitter-consistency + S2 slot uniformity. Value target is tanh(centipawns / 350), mates at ±1.</p>
+    <p class="note">Loss: legal-masked cross-entropy on the soft MultiPV policy target + λ<sub>v</sub> · 128-bin HL-Gauss value cross-entropy + S1 jitter consistency + S2 slot uniformity. Value target is tanh(centipawns / 350), mates at ±1. Every stage is scored on the same held-out 4,096 rows; the evaluation suite that followed Stage 1 is reported in the next section.</p>
   </section>
 
   <!-- ================= EVALS ================= -->
@@ -404,6 +399,19 @@
     </div>
   </section>
 
+  <!-- ================= SETUP ================= -->
+  <section id="setup">
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>Setup &amp; data</h2>
+    <p class="sub">Everything above was trained and evaluated on one consumer laptop GPU.</p>
+    <ul>
+      <li><b>Hardware</b> — a single NVIDIA RTX 3080 Ti Laptop GPU (16 GB). Stage 3 ran bf16 with <code>torch.compile</code> at ~3,800 positions/s for 2 h (108k steps, 27.6M positions).</li>
+      <li><b>proto_v1</b> — 2.6M positions, Stockfish MultiPV soft targets; Stage 1 training set 2.57M rows. Its validation split (4,096 rows) is the held-out evaluation set used everywhere on this page.</li>
+      <li><b>proto_v2</b> — 10.88M positions, same labelling recipe, row groups disjoint from proto_v1; 10,773,866 training rows used in Stage 3.</li>
+      <li><b>mined_v1</b> — 3,000 hard positions from 120 self-play / Stockfish sparring games, relabelled with Stockfish depth 14, MultiPV 6; mixed 1:99 with proto_v2 replay for Stage 4 (300k rows per pass).</li>
+      <li><b>Storage format</b> — memmap shards at ~316 bytes per position; splits are frozen before any training run.</li>
+    </ul>
+  </section>
+
   <!-- ================= REFERENCES ================= -->
   <section id="references">
     <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-3h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>References</h2>
@@ -422,7 +430,7 @@
   </section>
 
   <footer>
-    Tiny Chessformer — an internal research project. All numbers are from runs on a single RTX 3080 Ti Laptop GPU (16 GB) with held-out validation splits. Site built as a static GitHub Pages page.
+    Tiny Chessformer — research code, weights and demo are on GitHub and Hugging Face.
   </footer>
 
 </main>
